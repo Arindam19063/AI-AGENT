@@ -2,6 +2,7 @@
 
 import { useState } from "react";
 import { Loader2, Video, Clock, Zap, UploadCloud, AlertCircle } from "lucide-react";
+import ReactMarkdown from "react-markdown";
 
 export default function VideoFilePage() {
   const [file, setFile] = useState<File | null>(null);
@@ -126,34 +127,10 @@ export default function VideoFilePage() {
         <div className="bg-white/60 dark:bg-zinc-900/40 border border-zinc-200 dark:border-zinc-800/50 rounded-3xl p-6 sm:p-10 animate-in fade-in slide-in-from-bottom-4 shadow-xl space-y-8">
           <div>
             <h2 className="text-2xl font-bold mb-4 text-zinc-900 dark:text-zinc-100 flex items-center gap-2">
-              <Video className="w-6 h-6 text-indigo-500" /> Executive Summary
+              <Video className="w-6 h-6 text-indigo-500" /> Executive Analysis
             </h2>
-            <div className="bg-white dark:bg-zinc-950/50 border border-zinc-100 dark:border-zinc-800/80 rounded-2xl p-6 shadow-sm text-zinc-700 dark:text-zinc-300 leading-relaxed text-lg">
-              {result.detailed_summary}
-            </div>
-          </div>
-
-          <div>
-            <h3 className="text-xl font-bold mb-6 text-zinc-900 dark:text-zinc-100 flex items-center gap-2">
-              <Zap className="w-5 h-5 text-blue-500" /> Key Highlights
-            </h3>
-            <div className="space-y-4">
-              {result.highlights?.map((item, idx) => (
-                <div 
-                  key={idx} 
-                  className="bg-white dark:bg-zinc-950/50 border border-zinc-100 dark:border-zinc-800/80 rounded-2xl p-6 hover:shadow-md dark:hover:bg-zinc-900/80 transition-all flex flex-col sm:flex-row gap-5 items-start group"
-                >
-                  <div className="flex-shrink-0">
-                    <div className="inline-flex items-center space-x-1.5 bg-indigo-50 dark:bg-indigo-500/10 text-indigo-600 dark:text-indigo-400 px-4 py-1.5 rounded-lg text-sm font-semibold border border-indigo-100 dark:border-transparent group-hover:border-indigo-200 dark:group-hover:border-indigo-500/30 transition-colors">
-                      <Clock className="w-4 h-4" />
-                      <span>{item.timestamp}</span>
-                    </div>
-                  </div>
-                  <div className="text-zinc-700 dark:text-zinc-300 leading-relaxed text-base pt-1">
-                    {item.point}
-                  </div>
-                </div>
-              ))}
+            <div className="prose prose-indigo dark:prose-invert max-w-none bg-white dark:bg-zinc-950/50 border border-zinc-100 dark:border-zinc-800/80 rounded-2xl p-6 shadow-sm leading-relaxed text-lg">
+              <ReactMarkdown>{result.detailed_summary}</ReactMarkdown>
             </div>
           </div>
         </div>

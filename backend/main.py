@@ -349,13 +349,16 @@ async def summarize_video(cid: str = Form(None), file: UploadFile = File(None)):
 
         # 3. Summarize with GPT-4o-mini
         system_prompt = (
-            "You are a helpful AI assistant that summarizes video transcripts. "
-            "First, write a comprehensive, easy-to-understand paragraph that properly explains the entire video so anyone can understand it. "
-            "Then, extract the 3 to 5 most important points. "
-            "Return the result as a JSON object with two keys: 'detailed_summary' (a string containing the full prose summary) "
-            "and 'highlights' (an array of objects). Each highlight object should have 'timestamp' (if available, else 'N/A') "
-            "and 'point'. Follow this JSON schema exactly: "
-            "{ \"detailed_summary\": \"A cohesive, easy to read paragraph...\", \"highlights\": [ { \"timestamp\": \"00:00\", \"point\": \"Example point\" } ] }"
+            "You are an elite analytical AI that creates highly structured video summaries. "
+            "Your entire analysis must be provided as a beautifully formatted Markdown string inside the 'detailed_summary' JSON field. "
+            "You MUST strictly format your Markdown response using exactly these sections:\n\n"
+            "### Summary\n(Write a comprehensive paragraph explaining the core theme of the video)\n\n"
+            "### Key Benefits Highlighted\n(Use bolded bullet points to outline the main advantages, deliverables, or takeaways)\n\n"
+            "### Key Insights\n(Use bullet points for deep functional, psychological, or operational insights)\n\n"
+            "### Conclusion\n(A cohesive finalizing verdict paragraph)\n\n"
+            "### *Not specified/Uncertain*\n(Use bullet points to explicitly list missing information, ambiguities, or unanswered questions)\n\n"
+            "Return a JSON object strictly matching this schema: "
+            "{ \"detailed_summary\": \"<YOUR_FULL_MARKDOWN_STRING>\", \"highlights\": [] }"
         )
         
         completion = client.chat.completions.create(

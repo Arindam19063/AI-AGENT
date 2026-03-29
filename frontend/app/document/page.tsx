@@ -2,6 +2,7 @@
 
 import { useState } from "react";
 import { Loader2, FileVideo, Server, Zap, UploadCloud, AlertCircle, Send } from "lucide-react";
+import ReactMarkdown from "react-markdown";
 
 export default function DocumentAnalyzerPage() {
   const [file, setFile] = useState<File | null>(null);
@@ -157,8 +158,8 @@ export default function DocumentAnalyzerPage() {
             {result.total_pages && (
               <p className="text-sm text-zinc-500 dark:text-zinc-400 mb-4 bg-zinc-100 dark:bg-zinc-800 inline-block px-3 py-1 rounded-full">{result.filename} - {result.total_pages} Pages Indexed</p>
             )}
-            <div className="bg-white dark:bg-zinc-950/50 border border-zinc-100 dark:border-zinc-800/80 rounded-2xl p-6 shadow-sm text-zinc-700 dark:text-zinc-300 leading-relaxed text-lg">
-              {result.detailed_summary}
+            <div className="prose prose-purple dark:prose-invert max-w-none bg-white dark:bg-zinc-950/50 border border-zinc-100 dark:border-zinc-800/80 rounded-2xl p-6 shadow-sm leading-relaxed text-lg">
+              <ReactMarkdown>{result.detailed_summary}</ReactMarkdown>
             </div>
           </div>
 
