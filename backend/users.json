@@ -1,0 +1,14 @@
+{
+    "admin@test.com": {
+        "password": "password123",
+        "name": "Admin"
+    },
+    "test@t.com": {
+        "password": "pwd",
+        "name": "Test"
+    },
+    "arindamparamanik41@gmil.com": {
+        "password": "722161",
+        "name": "ARINDAM"
+    }
+}
