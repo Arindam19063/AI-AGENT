@@ -4,3 +4,8 @@ openai
 httpx
 python-multipart
 python-dotenv
+yt-dlp
+imageio-ffmpeg
+PyPDF2
+chromadb
+sentence-transformers

@@ -1,29 +1,41 @@
 "use client";
 
 import { usePathname } from "next/navigation";
+import { useState } from "react";
 import { Sidebar } from "./sidebar";
 import { GlobalSearch } from "./global-search";
 import { ThemeToggle } from "./theme-toggle";
 import { useAuth } from "./auth-provider";
 import Link from "next/link";
 import { motion } from "framer-motion";
+import { PanelLeft } from "lucide-react";
 
 export function DashboardLayout({ children }: { children: React.ReactNode }) {
   const pathname = usePathname();
   const { user, logout, loading } = useAuth();
+  const [isCollapsed, setIsCollapsed] = useState(false);
 
   // If we are on login route, don't show dashboard chrome
   if (pathname === '/login') return <div className="h-screen w-full relative">{children}</div>;
 
   return (
     <div className="flex h-screen w-full bg-zinc-50 dark:bg-black overflow-hidden relative font-sans">
-      <Sidebar />
+      <Sidebar isCollapsed={isCollapsed} setIsCollapsed={setIsCollapsed} />
       <div className="flex-1 flex flex-col h-full overflow-hidden relative w-full">
         {/* Top Navbar */}
-        <header className="h-20 shrink-0 sticky top-0 z-40 w-full px-4 md:px-8 flex items-center justify-between bg-white/70 dark:bg-zinc-950/70 backdrop-blur-md border-b border-zinc-200 dark:border-zinc-800 shadow-sm">
+        <header className="h-20 shrink-0 sticky top-0 z-40 w-full px-4 md:px-8 flex items-center justify-between bg-white/70 dark:bg-zinc-950/70 backdrop-blur-md border-b border-zinc-200 dark:border-zinc-800 shadow-sm gap-4">
           
-          <div className="hidden md:flex flex-1 max-w-lg">
-            <GlobalSearch />
+          <div className="flex items-center gap-4">
+            <button 
+              onClick={() => setIsCollapsed(!isCollapsed)}
+              className="p-2.5 rounded-xl bg-zinc-100 dark:bg-zinc-900 border border-zinc-200 dark:border-zinc-800 text-zinc-600 dark:text-zinc-400 hover:text-purple-600 dark:hover:text-purple-400 transition-all shadow-sm active:scale-95"
+              title={isCollapsed ? "Expand Sidebar" : "Collapse Sidebar"}
+            >
+              <PanelLeft className="w-5 h-5" />
+            </button>
+            <div className="hidden md:flex flex-1 max-w-lg min-w-[300px]">
+              <GlobalSearch />
+            </div>
           </div>
 
           {/* Mobile minimal header fallback */}

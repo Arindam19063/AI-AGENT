@@ -8,11 +8,32 @@ from fastapi.middleware.cors import CORSMiddleware
 import httpx
 from openai import OpenAI
 from dotenv import load_dotenv
-import yt_dlp
-import imageio_ffmpeg
-import PyPDF2
-import chromadb
-from chromadb.utils import embedding_functions
+
+try:
+    from google import genai  # type: ignore
+    from google.genai import types  # type: ignore
+    GENAI_AVAILABLE = True
+except ImportError:
+    print("Warning: Google GenAI not installed. Gemini features will not work.")
+    genai = None
+    types = None
+    GENAI_AVAILABLE = False
+
+try:
+    import yt_dlp  # type: ignore
+    import imageio_ffmpeg  # type: ignore
+    import PyPDF2  # type: ignore
+    import chromadb  # type: ignore
+    from chromadb.utils import embedding_functions  # type: ignore
+    CHROMADB_AVAILABLE = True
+except ImportError:
+    print("Warning: Some optional packages not installed (yt_dlp, imageio_ffmpeg, PyPDF2, chromadb). Some features may not work.")
+    yt_dlp = None
+    imageio_ffmpeg = None
+    PyPDF2 = None
+    chromadb = None
+    embedding_functions = None
+    CHROMADB_AVAILABLE = False
 
 load_dotenv()
 
@@ -79,6 +100,8 @@ async def get_me(authorization: str = Header(None)):
     if not email:
         raise HTTPException(status_code=401, detail="Session expired")
     user = users_db.get(email)
+    if not user:
+        raise HTTPException(status_code=401, detail="User not found")
     return {"email": email, "name": user["name"]}
 # --------------------------
 
@@ -93,21 +116,88 @@ app.add_middleware(
 )
 
 # ---- RAG DATABASE FOR PDFs ----
-try:
-    chroma_client = chromadb.PersistentClient(path="./chroma_db")
-    sentence_transformer_ef = embedding_functions.SentenceTransformerEmbeddingFunction(model_name="all-MiniLM-L6-v2")
-    collection = chroma_client.get_or_create_collection(name="documents", embedding_function=sentence_transformer_ef)
-except Exception as e:
-    print("Warning: Could not initialize ChromaDB. Run pip install chromadb sentence-transformers")
+if CHROMADB_AVAILABLE:
+    try:
+        chroma_client = chromadb.PersistentClient(path="./chroma_db")  # type: ignore
+        sentence_transformer_ef = embedding_functions.SentenceTransformerEmbeddingFunction(model_name="all-MiniLM-L6-v2")  # type: ignore
+        collection = chroma_client.get_or_create_collection(name="documents", embedding_function=sentence_transformer_ef)
+    except Exception as e:
+        print("Warning: Could not initialize ChromaDB. Run pip install chromadb sentence-transformers")
+        collection = None
+else:
+    collection = None
 
 class SearchRequest(BaseModel):
     query: str
     doc_id: str
+    ai_model: str = "gemini"
+    language: str = "English"
+
+client = OpenAI(
+    api_key=os.getenv("GROQ_API_KEY"),
+    base_url="https://api.groq.com/openai/v1"
+)
+
+gemini_key = os.getenv("GEMINI_API_KEY")
+gemini_client = genai.Client(api_key=gemini_key) if gemini_key and GENAI_AVAILABLE else None  # type: ignore
+
+def parse_json_robustly(text: str):
+    """
+    Strips markdown backticks and extracts the first valid JSON object from text.
+    """
+    text = text.strip()
+    # 1. Remove common markdown wrappers
+    if text.startswith("```"):
+        lines = text.split("\n")
+        if lines[0].startswith("```"):
+            lines = lines[1:]
+        if lines and lines[-1].startswith("```"):
+            lines = lines[:-1]
+        text = "\n".join(lines).strip()
+    
+    # 2. Extract first '{' to last '}' to ignore chatter
+    try:
+        start = text.find('{')
+        end = text.rfind('}') + 1
+        if start != -1 and end != 0:
+            text = text[start:end]
+        return json.loads(text)
+    except Exception as e:
+        print(f"JSON Parse Failure. Raw Text: {text[:200]}...")
+        raise ValueError(f"Could not parse AI response: {str(e)}")
+
+def generate_ai_response(system_prompt: str, user_prompt: str, model_choice: str) -> str:
+    if model_choice == "gemini" and gemini_client:
+        response = gemini_client.models.generate_content(
+            model='gemini-2.5-flash',
+            contents=user_prompt,
+            config=types.GenerateContentConfig(  # type: ignore
+                response_mime_type="application/json",
+                system_instruction=system_prompt
+            ),
+        )
+        return response.text
+    else:
+        completion = client.chat.completions.create(
+            model="llama-3.1-8b-instant",
+            response_format={ "type": "json_object" },
+            max_tokens=4096,
+            messages=[
+                {"role": "system", "content": system_prompt},
+                {"role": "user", "content": user_prompt}
+            ]
+        )
+        content = completion.choices[0].message.content
+        if content is None:
+            raise ValueError("AI response content is None")
+        return content
 
 @app.post("/analyze-document")
-async def analyze_document(file: UploadFile = File(...)):
+async def analyze_document(file: UploadFile = File(...), ai_model: str = Form("gemini"), language: str = Form("English")):
+    if not PyPDF2:
+        raise HTTPException(status_code=500, detail="PDF processing not available. Install PyPDF2.")
     # Verify PDF
-    if not file.filename.lower().endswith('.pdf'):
+    if not file.filename or not file.filename.lower().endswith('.pdf'):
         raise HTTPException(status_code=400, detail="Only PDF files are supported.")
         
     doc_id = str(uuid.uuid4())
@@ -146,36 +236,30 @@ async def analyze_document(file: UploadFile = File(...)):
             raise HTTPException(status_code=400, detail="Could not read text from this PDF (might be scanned images).")
             
         # Insert Chunks to Chroma
-        collection.add(
+        collection.add(  # type: ignore
             documents=documents,
             metadatas=metadatas,
             ids=ids
         )
         
         system_prompt = (
-            "You are a highly capable AI Research Assistant. Evaluate this PDF document excerpt. "
-            "Write a comprehensive executive summary paragraph explaining the document's contents. "
-            "Then extract 3 to 5 key points. Return ONLY a JSON object exactly like this: "
-            "{ \"detailed_summary\": \"A cohesive, easy to read paragraph...\", \"highlights\": [ { \"timestamp\": \"Page 1\", \"point\": \"Example point\" } ] }"
+            f"You are a highly capable AI Research Assistant. Evaluate this PDF document excerpt. "
+            f"CRITICAL INSTRUCTION: Your entire response MUST be fluently translated and written entirely in {language}. "
+            f"Write a comprehensive executive summary paragraph explaining the document's contents. "
+            f"Then extract 3 to 5 key points. Return ONLY a JSON object exactly like this: "
+            f'{{ "detailed_summary": "A cohesive, easy to read paragraph...", "highlights": [ {{ "timestamp": "Page 1", "point": "Example point" }} ] }}'
         )
         
-        completion = client.chat.completions.create(
-            model="llama-3.1-8b-instant",
-            response_format={ "type": "json_object" },
-            messages=[
-                {"role": "system", "content": system_prompt},
-                {"role": "user", "content": f"Document Selection:\n{full_text[:15000]}"}
-            ]
-        )
-        
-        summary_json = json.loads(completion.choices[0].message.content)
+        user_prompt = f"Document Selection:\n{full_text[:15000]}"
+        ai_response_text = generate_ai_response(system_prompt, user_prompt, ai_model)
+        summary_json = parse_json_robustly(ai_response_text)
         summary_json["doc_id"] = doc_id
         summary_json["filename"] = file.filename
         summary_json["total_pages"] = total_pages
         return summary_json
 
-    except json.JSONDecodeError:
-        raise HTTPException(status_code=500, detail="Failed to parse LLM response.")
+    except (json.JSONDecodeError, ValueError) as pe:
+        raise HTTPException(status_code=500, detail=f"Failed to parse LLM response: {str(pe)}")
     except Exception as e:
         raise HTTPException(status_code=500, detail=f"PDF Processing Exception: {str(e)}")
     finally:
@@ -185,6 +269,8 @@ async def analyze_document(file: UploadFile = File(...)):
 
 @app.post("/search-document")
 async def search_document(req: SearchRequest):
+    if not collection:
+        raise HTTPException(status_code=500, detail="Document search not available. ChromaDB not initialized.")
     try:
         results = collection.query(
             query_texts=[req.query],
@@ -207,39 +293,40 @@ async def search_document(req: SearchRequest):
         compiled_context = "\n".join(context_chunks)
         
         system_prompt = (
-            "You are an expert Document Analysis AI. Answer the user's query perfectly based solely on the provided excerpts. "
-            "IMPORTANT: If the exact answer is not in the excerpts, clearly state you don't know. Do not hallucinate. "
-            "You MUST explicitly cite the correct page numbers in your sentences (e.g., 'As stated on Page 4...')."
+            f"You are a strict, highly analytical Document Analysis AI resembling NotebookLM. Your PRIMARY directive is to answer the user's query PERFECTLY AND SOLELY based on the provided excerpts. "
+            f"CRITICAL INSTRUCTION: Your entire response MUST be fluently translated and written entirely in {req.language}. "
+            f"You MUST absolutely cite the correct page numbers natively in your answer (e.g., 'As explicitly detailed on Page 4...'). "
+            f"IMPORTANT: If the exact answer is not in the excerpts, you MUST clearly state that you do not know. DO NOT hallucinate external information. "
+            f"You MUST return your response as a JSON object matching this exact schema: "
+            f'{{ "answer": "The detailed conversational answer with inline citations...", "citations": [1, 4, 5] }} '
+            f"Only include page numbers in the citations array if you actively used them to formulate the answer."
         )
         
-        completion = client.chat.completions.create(
-            model="llama-3.1-8b-instant",
-            messages=[
-                {"role": "system", "content": system_prompt},
-                {"role": "user", "content": f"Context Pages:\n{compiled_context}\n\nQuery: {req.query}"}
-            ]
-        )
+        user_prompt = f"Context Pages:\n{compiled_context}\n\nQuery: {req.query}"
+        ai_response_text = generate_ai_response(system_prompt, user_prompt, req.ai_model)
         
-        return {
-            "answer": completion.choices[0].message.content,
-            "citations": citations
-        }
+        try:
+            parsed = parse_json_robustly(ai_response_text)
+            return {
+                "answer": parsed.get("answer", parsed),
+                "citations": parsed.get("citations", citations)
+            }
+        except Exception:
+            return {
+                "answer": ai_response_text,
+                "citations": citations
+            }
     except Exception as e:
         raise HTTPException(status_code=500, detail=f"Search failed: {str(e)}")
 
 # -------------------------------
 
 
-client = OpenAI(
-    api_key=os.getenv("GROQ_API_KEY"),
-    base_url="https://api.groq.com/openai/v1"
-)
-
 # Use a public IPFS gateway
 IPFS_GATEWAY = "https://ipfs.io/ipfs/"
 
 @app.post("/summarize")
-async def summarize_video(cid: str = Form(None), file: UploadFile = File(None)):
+async def summarize_video(cid: str = Form(None), file: UploadFile = File(None), ai_model: str = Form("gemini"), language: str = Form("English")):
     """
     Takes a CID, YouTube link, or raw Video File as input.
     Downloads the audio stream or writes the file locally.
@@ -272,6 +359,8 @@ async def summarize_video(cid: str = Form(None), file: UploadFile = File(None)):
             is_youtube = "youtube.com" in url or "youtu.be" in url
             
             if is_youtube:
+                if not yt_dlp or not imageio_ffmpeg:
+                    raise HTTPException(status_code=500, detail="YouTube processing not available. Install yt-dlp and imageio-ffmpeg.")
                 # We save directly to a temporary file via yt-dlp
                 fd, tmp_path = tempfile.mkstemp(suffix=".m4a")
                 os.close(fd)
@@ -349,34 +438,27 @@ async def summarize_video(cid: str = Form(None), file: UploadFile = File(None)):
 
         # 3. Summarize with GPT-4o-mini
         system_prompt = (
-            "You are an elite analytical AI that creates highly structured video summaries. "
-            "Your entire analysis must be provided as a beautifully formatted Markdown string inside the 'detailed_summary' JSON field. "
-            "You MUST strictly format your Markdown response using exactly these sections:\n\n"
-            "### Summary\n(Write a comprehensive paragraph explaining the core theme of the video)\n\n"
-            "### Key Benefits Highlighted\n(Use bolded bullet points to outline the main advantages, deliverables, or takeaways)\n\n"
-            "### Key Insights\n(Use bullet points for deep functional, psychological, or operational insights)\n\n"
-            "### Conclusion\n(A cohesive finalizing verdict paragraph)\n\n"
-            "### *Not specified/Uncertain*\n(Use bullet points to explicitly list missing information, ambiguities, or unanswered questions)\n\n"
-            "Return a JSON object strictly matching this schema: "
-            "{ \"detailed_summary\": \"<YOUR_FULL_MARKDOWN_STRING>\", \"highlights\": [] }"
+            f"You are an elite analytical AI that creates highly structured video summaries. "
+            f"CRITICAL INSTRUCTION: Your entire response MUST be fluently translated and written entirely in {language}. "
+            f"Your entire analysis must be provided as a beautifully formatted Markdown string inside the 'detailed_summary' JSON field. "
+            f"You MUST strictly format your Markdown response using exactly these sections:\n\n"
+            f"### Summary\n(Write a comprehensive paragraph explaining the core theme of the video)\n\n"
+            f"### Key Benefits Highlighted\n(Use bolded bullet points to outline the main advantages, deliverables, or takeaways)\n\n"
+            f"### Key Insights\n(Use bullet points for deep functional, psychological, or operational insights)\n\n"
+            f"### Conclusion\n(A cohesive finalizing verdict paragraph)\n\n"
+            f"### *Not specified/Uncertain*\n(Use bullet points to explicitly list missing information, ambiguities, or unanswered questions)\n\n"
+            f"Return a JSON object strictly matching this schema: "
+            f'{{ "detailed_summary": "<YOUR_FULL_MARKDOWN_STRING>", "highlights": [] }}'
         )
         
-        completion = client.chat.completions.create(
-            model="llama-3.1-8b-instant",
-            response_format={ "type": "json_object" },
-            messages=[
-                {"role": "system", "content": system_prompt},
-                {"role": "user", "content": f"Transcript:\n{transcript}"}
-            ]
-        )
-        
-        summary_text = completion.choices[0].message.content
-        summary_json = json.loads(summary_text)
+        user_prompt = f"Transcript:\n{transcript}"
+        ai_response_text = generate_ai_response(system_prompt, user_prompt, ai_model)
+        summary_json = parse_json_robustly(ai_response_text)
         
         return summary_json
         
-    except json.JSONDecodeError:
-        raise HTTPException(status_code=500, detail="Failed to parse LLM response into JSON.")
+    except (json.JSONDecodeError, ValueError) as pe:
+        raise HTTPException(status_code=500, detail=f"Failed to parse LLM response into JSON: {str(pe)}")
     except httpx.HTTPError as he:
         raise HTTPException(status_code=500, detail=f"HTTP Error: {str(he)}")
     except Exception as e:

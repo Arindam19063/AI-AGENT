@@ -3,12 +3,15 @@
 import { useState } from "react";
 import { Loader2, FileVideo, Server, Zap, UploadCloud, AlertCircle, Send } from "lucide-react";
 import ReactMarkdown from "react-markdown";
+import { LanguageSelector } from "@/components/language-selector";
 
 export default function DocumentAnalyzerPage() {
   const [file, setFile] = useState<File | null>(null);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState("");
   const [result, setResult] = useState<{ detailed_summary: string; highlights: { timestamp: string; point: string }[]; doc_id?: string; filename?: string; total_pages?: number } | null>(null);
+  const [aiModel, setAiModel] = useState("gemini");
+  const [language, setLanguage] = useState("English");
 
   const [searchQuery, setSearchQuery] = useState("");
   const [searchResult, setSearchResult] = useState<{ answer: string; citations: number[] } | null>(null);
@@ -29,6 +32,8 @@ export default function DocumentAnalyzerPage() {
     try {
       const formData = new FormData();
       formData.append("file", file);
+      formData.append("ai_model", aiModel);
+      formData.append("language", language);
 
       const response = await fetch("http://localhost:8000/analyze-document", {
         method: "POST",
@@ -73,7 +78,7 @@ export default function DocumentAnalyzerPage() {
       const res = await fetch("http://localhost:8000/search-document", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ query: searchQuery, doc_id: result.doc_id })
+        body: JSON.stringify({ query: searchQuery, doc_id: result.doc_id, ai_model: aiModel, language: language })
       });
       const data = await res.json();
       if (!res.ok) throw new Error(data.detail || "Search failed");
@@ -100,6 +105,24 @@ export default function DocumentAnalyzerPage() {
       </div>
 
       <div className="bg-white/80 dark:bg-zinc-900/50 backdrop-blur-xl border border-zinc-200 dark:border-zinc-800 p-6 sm:p-8 rounded-3xl shadow-xl">
+        <LanguageSelector language={language} setLanguage={setLanguage} />
+        
+        <div className="flex gap-4 mb-6 relative z-10 font-sans">
+          <label className={`flex-1 flex cursor-pointer rounded-2xl border-2 p-4 transition-all ${aiModel === 'gemini' ? 'border-purple-500 bg-purple-50 dark:bg-purple-900/20' : 'border-zinc-200 dark:border-zinc-800 hover:border-purple-300 dark:hover:border-purple-700/50'}`}>
+            <input type="radio" value="gemini" checked={aiModel === 'gemini'} onChange={() => setAiModel("gemini")} className="hidden" />
+            <div className="flex flex-col">
+              <span className="font-bold flex items-center gap-2 text-zinc-900 dark:text-zinc-100">✨ Gemini 1.5</span>
+              <span className="text-xs text-zinc-500 dark:text-zinc-400 mt-1">Deep, intelligent, NotebookLM grounded</span>
+            </div>
+          </label>
+          <label className={`flex-1 flex cursor-pointer rounded-2xl border-2 p-4 transition-all ${aiModel === 'groq' ? 'border-purple-500 bg-purple-50 dark:bg-purple-900/20' : 'border-zinc-200 dark:border-zinc-800 hover:border-purple-300 dark:hover:border-purple-700/50'}`}>
+            <input type="radio" value="groq" checked={aiModel === 'groq'} onChange={() => setAiModel("groq")} className="hidden" />
+            <div className="flex flex-col">
+              <span className="font-bold flex items-center gap-2 text-zinc-900 dark:text-zinc-100">⚡ Groq Llama</span>
+              <span className="text-xs text-zinc-500 dark:text-zinc-400 mt-1">Blazing fast instant response</span>
+            </div>
+          </label>
+        </div>
         <div className="flex flex-col sm:flex-row gap-4 items-stretch">
           
           <div 
